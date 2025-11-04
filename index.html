@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>System Access :: Ver. 2.7.1</title>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&display=swap" rel="stylesheet">
+    
+    <style>
+        :root {
+            --terminal-bg: #030303;     /* Near-black */
+            --terminal-text: #00f0e0;  /* Bright Cyan/Teal */
+            --terminal-glow: rgba(0, 240, 224, 0.15);
+            --terminal-accent: #f000e0; /* Bright Magenta for errors */
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        html, body {
+            height: 100%;
+            overflow: hidden;
+            background-color: var(--terminal-bg);
+        }
+
+        body {
+            font-family: 'Fira Code', 'Consolas', 'Monaco', monospace;
+            color: var(--terminal-text);
+            display: grid;
+            place-items: center;
+        }
+
+        /* --- The Main Terminal Screen --- */
+        .terminal {
+            width: 100%;
+            max-width: 800px;
+            height: 500px;
+            padding: 2rem;
+            position: relative;
+            overflow: hidden;
+            
+            /* The "Screen Glow" effect */
+            background: var(--terminal-bg);
+            border-radius: 5px;
+            box-shadow: 
+                0 0 0 1px rgba(0, 240, 224, 0.2), /* Hard outer edge */
+                inset 0 0 40px 20px var(--terminal-glow), /* Inner glow */
+                0 0 50px 10px var(--terminal-glow); /* Outer glow */
+            
+            animation: flicker 8s linear infinite; /* Subtle power flicker */
+        }
+        
+        /* --- CRT Scanlines Overlay --- */
+        .terminal::after {
+            content: "";
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            background: repeating-linear-gradient(
+                transparent 0,
+                rgba(0, 0, 0, 0.2) 1px,
+                transparent 2px
+            );
+            opacity: 0.5;
+        }
+        
+        /* --- Terminal Output Area --- */
+        #output {
+            width: 100%;
+            height: 100%;
+            overflow-y: auto;
+            word-wrap: break-word;
+        }
+        
+        /* Hide scrollbar for a cleaner look */
+        #output::-webkit-scrollbar { display: none; }
+        #output { -ms-overflow-style: none; scrollbar-width: none; }
+
+        #output p {
+            margin-bottom: 0.5em;
+            line-height: 1.4;
+        }
+        
+        /* --- The Input Line --- */
+        .input-line {
+            display: flex;
+            align-items: center;
+        }
+        
+        /* The ">" prompt */
+        .prompt {
+            margin-right: 0.5em;
+            white-space: nowrap;
+        }
+
+        /* The actual text input field, styled to be invisible */
+        #command-input {
+            background: transparent;
+            border: none;
+            outline: none;
+            color: var(--terminal-text);
+            font-family: inherit;
+            font-size: 1em;
+            flex-grow: 1;
+            /* Hide the browser's default caret */
+            caret-color: transparent; 
+        }
+
+        /* --- Custom Blinking Cursor --- */
+        #command-input + .cursor {
+            width: 10ch; /* 1 character width */
+            height: 1.2em;
+            background: var(--terminal-text);
+            display: inline-block;
+            margin-left: -10ch; /* Moves it over the input */
+            opacity: 1;
+            animation: blink 1s step-end infinite;
+        }
+
+        /* Move cursor to end of text */
+        #command-input:focus + .cursor {
+            /* This is a visual trick; JS will handle positioning */
+            display: none; /* Hide our fake cursor when typing */
+        }
+        
+        /* Re-enable browser caret when focused for usability */
+        #command-input:focus {
+             caret-color: var(--terminal-text);
+        }
+
+        /* --- Text Colors --- */
+        .success { color: #00ff80; }
+        .error   { color: var(--terminal-accent); }
+        .info    { color: #808080; } /* Dimmed text */
+
+        /* --- Animations --- */
+
+        /* Blinking cursor */
+        @keyframes blink {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0; }
+        }
+        
+        /* Subtle screen flicker */
+        @keyframes flicker {
+            0%, 100% { opacity: 1; }
+            50.0% { opacity: 0.98; }
+            50.2% { opacity: 1; }
+            50.6% { opacity: 0.95; }
+            50.8% { opacity: 1; }
+        }
+
+        /* Pre-login screen "glitch" effect for text */
+        .glitch {
+            text-shadow: 0 0 5px var(--terminal-text), 0 0 2px var(--terminal-accent);
+            animation: glitch-anim 2s infinite linear;
+        }
+
+        @keyframes glitch-anim {
+            0%   { text-shadow: -2px 0 var(--terminal-accent), 2px 0 var(--terminal-text); }
+            20%  { text-shadow: 2px 0 var(--terminal-accent), -2px 0 var(--terminal-text); }
+            40%  { text-shadow: -2px 0 var(--terminal-accent), 2px 0 var(--terminal-text); }
+            60%  { text-shadow: 2px 0 var(--terminal-accent), -2px 0 var(--terminal-text); }
+            80%  { text-shadow: -2px 0 var(--terminal-accent), 2px 0 var(--terminal-text); }
+            100% { text-shadow: 2px 0 var(--terminal-accent), -2px 0 var(--terminal-text); }
+        }
+
+    </style>
+</head>
+<body>
+
+    <div class="terminal" id="terminal-window">
+        <div id="output"></div>
+        
+        <div class="input-line">
+            <span class="prompt" id="prompt-char">></span>
+            <input type="text" id="command-input" autocomplete="off" autofocus>
+            </div>
+    </div>
+
+    <script>
+        const output = document.getElementById('output');
+        const input = document.getElementById('command-input');
+        const terminalWindow = document.getElementById('terminal-window');
+        
+        let commandState = 0; // 0: initial, 1: waiting for user, 2: waiting for pass
+        let storedUsername = "";
+
+        // --- Helper: Type text one char at a time ---
+        function typeLine(text, cssClass = '', speed = 50) {
+            return new Promise(resolve => {
+                const p = document.createElement('p');
+                if (cssClass) p.className = cssClass;
+                output.appendChild(p);
+                
+                let i = 0;
+                function typeChar() {
+                    if (i < text.length) {
+                        p.textContent += text.charAt(i);
+                        i++;
+                        output.scrollTop = output.scrollHeight; // Auto-scroll
+                        setTimeout(typeChar, speed);
+                    } else {
+                        output.scrollTop = output.scrollHeight;
+                        resolve(); // Resolve promise when typing is done
+                    }
+                }
+                typeChar();
+            });
+        }
+        
+        // --- Helper: Add a line instantly ---
+        function addLine(text, cssClass = '') {
+            const p = document.createElement('p');
+            p.innerHTML = text; // Use innerHTML to allow styling
+            if (cssClass) p.className = cssClass;
+            output.appendChild(p);
+            output.scrollTop = output.scrollHeight;
+        }
+
+        // --- Main Command Processor ---
+        async function processCommand(command) {
+            // Print the user's command
+            addLine(`> ${command}`);
+            
+            switch (commandState) {
+                case 0: // Initial state
+                    if (command.toLowerCase() === 'connect') {
+                        await typeLine("Initializing connection to Bio-Synth Nexus...", 'info', 30);
+                        await typeLine("Connection established.");
+                        await typeLine("Enter Callsign:");
+                        commandState = 1;
+                    } else {
+                        await typeLine(`Unknown command: '${command}'.`, 'error');
+                        await typeLine("Type <span class='success'>'connect'</span> to initiate access protocol.");
+                    }
+                    break;
+                
+                case 1: // Waiting for username
+                    storedUsername = command;
+                    await typeLine("Callsign recognized. Awaiting security key.");
+                    await typeLine("Enter Passkey:");
+                    input.type = "password"; // Hide password input
+                    commandState = 2;
+                    break;
+                    
+                case 2: // Waiting for password
+                    input.type = "text"; // Set back to text
+                    await typeLine("Passkey received. Encrypting and validating...");
+                    
+                    // --- Simulate Authentication Delay ---
+                    await new Promise(r => setTimeout(r, 1500)); 
+                    
+                    // --- This is where you would check the password ---
+                    if (storedUsername === "operator" && command === "1234") {
+                        await typeLine("VALIDATION SUCCESSFUL.", 'success');
+                        await new Promise(r => setTimeout(r, 500));
+                        await typeLine("Biometric scan... <span class='success'>MATCH</span>.");
+                        await typeLine("Cognitive sync... <span class='success'>ESTABLISHED</span>.");
+                        await new Promise(r => setTimeout(r, 1000));
+                        addLine("<br>");
+                        await typeLine(`Welcome, <span class='success'>${storedUsername}</span>.`, '', 70);
+                        await typeLine("Loading user environment... System ready.");
+                        // --- You would redirect to your app here ---
+                        // window.location.href = '/dashboard';
+                    } else {
+                        await typeLine("AUTHENTICATION FAILED.", 'error');
+                        await new Promise(r => setTimeout(r, 500));
+                        await typeLine("Invalid credentials or security mismatch.", 'error');
+                        await typeLine("Connection terminated. Please retry.");
+                        commandState = 0; // Reset to initial state
+                    }
+                    break;
+            }
+        }
+
+        // --- Event Listeners ---
+        
+        // Handle 'Enter' key press
+        input.addEventListener('keydown', async (e) => {
+            if (e.key === 'Enter') {
+                const command = input.value;
+                input.value = '';
+                
+                // Disable input while command is processing
+                input.disabled = true;
+                await processCommand(command);
+                input.disabled = false;
+                
+                // Re-focus input after processing
+                input.focus();
+            }
+        });
+        
+        // Keep the input focused, always
+        terminalWindow.addEventListener('click', () => {
+            input.focus();
+        });
+
+        // --- Start-up Sequence ---
+        async function initTerminal() {
+            input.disabled = true;
+            await typeLine("Quantum Link BIOS v2.7.1", 'info', 20);
+            await typeLine("Initializing system...", 'info', 20);
+            await new Promise(r => setTimeout(r, 500));
+            await typeLine("Checking core protocols... <span class='success'>OK</span>", '', 20);
+            await typeLine("Calibrating neutrino relays... <span class='success'>OK</span>", '', 20);
+            await new Promise(r => setTimeout(r, 300));
+            await typeLine("Awaiting user input.", 'info');
+            await typeLine("Type <span class='success'>'connect'</span> to begin session.");
+            input.disabled = false;
+            input.focus();
+        }
+
+        initTerminal();
+
+    </script>
+</body>
+</html>
